@@ -22,7 +22,9 @@ function randomThinkMs() {
 function makeBotPlayer(seat) {
   const name = BOT_NAME_POOL[seat % BOT_NAME_POOL.length];
   return {
-    userId: ('b' + uuidv4()).slice(0, 36),
+    // 直接使用 uuid（36 字符，与 CHAR(36) 列宽一致）。
+    // 旧实现用 ('b' + uuid).slice(0,36) 会丢掉 uuid 最后一位，属无意义的截断。
+    userId: uuidv4(),
     nickname: name,
     isBot: true,
     seat,

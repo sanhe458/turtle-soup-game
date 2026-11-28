@@ -94,7 +94,7 @@ async function main() {
     ]) {
       await db.query(`TRUNCATE TABLE ${t}`);
     }
-    // 清除非内置角色，保留内置角色（judge / bot_question）
+    // 清除非内置角色，保留内置角色（judge / bot_question / assessor）
     await db.run(`DELETE FROM ai_roles WHERE is_builtin = 0`);
   } finally {
     await db.query('SET FOREIGN_KEY_CHECKS = 1');
@@ -107,7 +107,7 @@ async function main() {
   await db.run(`
     INSERT INTO admins (id, account, password_hash, name, role, email)
     VALUES (?, ?, ?, ?, ?, ?)
-  `, [adminId, 'admin', adminHash, 'SuperAdmin', '超级管理员', 'admin@turtlesoup.com']);
+  `, [adminId, 'admin', adminHash, 'SuperAdmin', 'superadmin', 'admin@turtlesoup.com']);
   console.log('[seed] 管理员账号 admin 已创建，请通过环境变量 ADMIN_DEFAULT_PASSWORD 查看口令');
 
   // 4) 题目

@@ -2,14 +2,12 @@
 <html lang="zh" class="light">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-Frame-Options" content="DENY">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>管理后台 — 海龟汤</title>
     <style id="theme-vars">
 /* ==========================================
    Turtle Soup Puzzle Game — Brand Design Tokens
-   Glassmorphism · Warm Minimal · Calm
    ========================================== */
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap');
@@ -73,8 +71,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js" crossorigin="anonymous"></script>
     <!-- TODO: compute and add integrity="sha384-..." for this resource -->
     <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
-    <script src="/js/api.js"></script>
-    <script src="/js/helpers.js"></script>
+    <script src="js/api.js?v=3"></script>
+    <script src="js/helpers.js?v=3"></script>
     <style type="text/tailwindcss">
   @theme inline {
     --color-background: var(--ts-background);
@@ -320,7 +318,7 @@
             <div class="glass-card group relative overflow-hidden rounded-2xl border-t-[3px] border-t-[#7BAE98] backdrop-blur-xl bg-white/70 border border-white/40 shadow-lg p-5 transition-all duration-300 hover:scale-[1.02] hover:shadow-xl">
               <div class="flex items-start justify-between">
                 <div>
-                  <p class="text-xs font-medium text-[#6B6560] tracking-wide uppercase">今日对局</p>
+                  <p id="kpi-games-label" class="text-xs font-medium text-[#6B6560] tracking-wide uppercase">今日对局</p>
                   <p id="kpi-today-games" class="mt-2 text-2xl font-bold text-[#3D3835] tracking-tight">—</p>
                   <div class="mt-1.5 flex items-center gap-1 text-xs font-medium text-[#7BAE98]">
                     <i data-lucide="activity" class="w-3.5 h-3.5"></i>
@@ -576,14 +574,23 @@
           height: 140px;
         }
       }
+    
+      /* .hidden 兜底：该站大量用 Tailwind 的 .hidden 控制浮层显隐，
+         Tailwind CDN 加载失败（企业网络/拦截器/证书问题）时浮层会永久显示且无法关闭。
+         Tailwind 正常时其选择器被 :where() 包裹、优先级更低，不会影响 .flex/.block 的覆盖关系。 */
+      .hidden { display: none !important; }
+      /* 响应式显示类兜底：Tailwind 缺失时 .hidden 会把「小屏隐藏、大屏显示」的元素永久藏起来，
+         这里按桌面优先的既有布局补回，保证 CDN 不可用时功能入口仍然可用。 */
+      @media (min-width: 640px) { .sm\:flex { display: flex !important; } }
+      @media (min-width: 768px) { .md\:block { display: block !important; } }
     </style>
 
     <script>
-      lucide.createIcons();
+      Helpers.refreshIcons();
 
       // 鉴权：未登录跳转
       if (!window.Api || !Api.getAdminToken()) {
-        location.href = '/admin-login';
+        location.href = './admin-login';
       }
 
       // 生产环境静默 console 输出，避免泄露
@@ -597,17 +604,21 @@
       const menuBtn = document.getElementById('mobile-menu-btn');
 
       function openSidebar() {
-        sidebar.classList.add('is-open');
-        overlay.style.opacity = '1';
-        overlay.style.pointerEvents = 'auto';
+        if (sidebar) sidebar.classList.add('is-open');
+        if (overlay) {
+          overlay.style.opacity = '1';
+          overlay.style.pointerEvents = 'auto';
+        }
       }
       function closeSidebar() {
-        sidebar.classList.remove('is-open');
-        overlay.style.opacity = '0';
-        overlay.style.pointerEvents = 'none';
+        if (sidebar) sidebar.classList.remove('is-open');
+        if (overlay) {
+          overlay.style.opacity = '0';
+          overlay.style.pointerEvents = 'none';
+        }
       }
-      menuBtn.addEventListener('click', openSidebar);
-      overlay.addEventListener('click', closeSidebar);
+      if (menuBtn) menuBtn.addEventListener('click', openSidebar);
+      if (overlay) overlay.addEventListener('click', closeSidebar);
       window.addEventListener('resize', function() {
         if (window.innerWidth >= 1024) closeSidebar();
       });
@@ -628,8 +639,11 @@
       const btnLogout = document.getElementById('btn-logout');
       if (btnLogout) {
         btnLogout.addEventListener('click', function() {
-          Api.clearAdmin();
-          location.href = '/admin-login';
+          // 先吊销服务端 token（失败也不阻塞退出）
+          Api.adminLogout().catch(function() {}).finally(function() {
+            Api.clearAdmin();
+            location.href = './admin-login';
+          });
         });
       }
 
@@ -649,7 +663,9 @@
           return n.toLocaleString('zh-CN');
         }
 
-        function renderKPI(kpi) {
+        function renderKPI(kpi, rangeLabel) {
+          const labelEl = document.getElementById('kpi-games-label');
+          if (labelEl) labelEl.textContent = (rangeLabel || '今日') + '对局';
           const loading = document.getElementById('kpi-loading');
           const grid = document.getElementById('kpi-grid');
           if (loading) loading.classList.add('hidden');
@@ -786,7 +802,7 @@
         async function loadDashboard(range) {
           try {
             const data = await Api.adminDashboard(range);
-            renderKPI(data.kpi);
+            renderKPI(data.kpi, data.rangeLabel);
             renderChart(data.userGrowth);
             renderRecentGames(data.recentGames);
             renderDifficulty(data.difficultyDist);

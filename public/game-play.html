@@ -6,8 +6,9 @@
 <title>对局中 — 海龟汤</title>
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js"></script>
 <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js"></script>
-<script>window.API_BASE = "/soup/api";</script>
+<script>/* API base 由 js/api.js 自动推断 */</script>
 <script src="js/api.js?v=3"></script>
+<script src="js/helpers.js?v=3"></script>
 <style>
   body { background: #F5F0EB; color: #3D3835; font-family: system-ui; }
   .card { background: rgba(255,255,255,0.7); border-radius: 16px; padding: 20px; }
@@ -19,7 +20,12 @@
   .chat-pill { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 9999px; display: inline-flex; align-items: center; gap: 4px; }
   @keyframes slide-up { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
   .chat-msg { animation: slide-up 0.35s ease-out forwards; }
-</style>
+
+      /* .hidden 兜底：该站大量用 Tailwind 的 .hidden 控制浮层显隐，
+         Tailwind CDN 加载失败（企业网络/拦截器/证书问题）时浮层会永久显示且无法关闭。
+         Tailwind 正常时其选择器被 :where() 包裹、优先级更低，不会影响 .flex/.block 的覆盖关系。 */
+      .hidden { display: none !important; }
+    </style>
 </head>
 <body class="p-4 max-w-2xl mx-auto">
   <div id="loading" class="text-center py-20">
@@ -67,7 +73,7 @@
     <div class="flex gap-2">
       <input id="questionInput" type="text" placeholder="请输入你的问题…" maxlength="200" disabled
              class="flex-1 px-4 py-2.5 rounded-xl border border-gray-200 bg-white/70 text-sm">
-      <button id="sendBtn" onclick="submitQuestion()" disabled
+      <button id="sendBtn" disabled
               class="px-6 py-2.5 text-white rounded-xl text-sm font-medium disabled:opacity-50"
               style="background:#8B7DA8;">
         提问
@@ -76,7 +82,6 @@
     <p class="text-xs text-gray-400 mt-2">只能提出「是」「不是」或「无关」可回答的问题</p>
   </div>
 
-<script src="js/api.js?v=3"></script>
 <script>
 // ====== 判定映射 (icon + 颜色) ======
 var J = {
@@ -93,30 +98,43 @@ var game = { gameId:'', puzzle:null, players:[], yourSeat:null, isYourTurn:false
              currentRound:0, currentSeat:-1, maxRounds:0, revealed:false, sending:false };
 var expectedGameId = new URLSearchParams(location.search).get('gameId') || '';
 var pollTimer = null;
-var chatCount = 0;
+// 已渲染消息的去重键：服务端只下发最近 20 条，不能用数组下标做增量游标
+var renderedChatKeys = Object.create(null);
+function chatKey(c) {
+  return (c.round || '') + '|' + (c.seat || '') + '|' + (c.question || '');
+}
 
 function init() {
   if (!expectedGameId) { showError('缺少对局ID'); return; }
   if (!window.Api || !Api.getUserToken()) { showError('请先在匹配大厅输入昵称'); return; }
+  // 绑定提交：CSP 的 script-src-attr 默认是 'none'，HTML 内联 onclick 会被浏览器拦截，
+  // 必须用 addEventListener（否则「提问」按钮点了没反应）
+  var sendBtn = document.getElementById('sendBtn');
+  if (sendBtn) sendBtn.addEventListener('click', submitQuestion);
+  var input = document.getElementById('questionInput');
+  if (input) input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Enter' && !ev.isComposing) submitQuestion();
+  });
   pollGameState();
   pollTimer = setInterval(pollGameState, 1500);
 }
 
 async function pollGameState() {
   if (game.revealed || game.sending) return;
-  setLoadingStatus('加载游戏数据…');
+  if (!game.puzzle) setLoadingStatus('加载游戏数据…');
   try {
     var d = await Api.request('GET', '/game/' + expectedGameId + '/state', null, { user: true });
     if (!d) return;
     setLoadingStatus('');
 
-    // 首次加载
+    // 首次加载（之前漏了赋值，导致每次轮询都会重复执行这一段）
     if (!game.puzzle) {
       game.gameId = d.gameId; game.yourSeat = d.yourSeat;
       game.maxRounds = d.maxRounds;
+      game.puzzle = d.puzzle || {};
       document.getElementById('loading').classList.add('hidden');
       document.getElementById('game').classList.remove('hidden');
-      renderPuzzle(d.puzzle);
+      renderPuzzle(d.puzzle || {});
     }
 
     // 每轮都刷新
@@ -129,18 +147,19 @@ async function pollGameState() {
     updateTurn(d);
     renderPlayers();
 
-    // 聊天增量
+    // 聊天增量（按消息签名去重，兼容服务端滚动窗口）
     var chat = d.chat || [];
-    while (chatCount < chat.length) {
-      try {
-        renderChat(chat[chatCount++]);
-      } catch(e) {
-      }
+    for (var ci = 0; ci < chat.length; ci++) {
+      var key = chatKey(chat[ci]);
+      if (renderedChatKeys[key]) continue;
+      renderedChatKeys[key] = 1;
+      renderChat(chat[ci]);
     }
 
     // 计时器
     if (d.timerRemaining != null) {
-      var m = Math.floor(d.timerRemaining/60), s = d.timerRemaining%60;
+      var remain = Math.max(0, d.timerRemaining);
+      var m = Math.floor(remain/60), s = remain%60;
       document.getElementById('timerInfo').textContent = String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
     }
 
@@ -152,7 +171,19 @@ async function pollGameState() {
       setTimeout(function() { location.href = './answer-reveal?gameId=' + d.gameId; }, 1500);
     }
   } catch (err) {
-    if (err.status === 404) { clearInterval(pollTimer); showError('对局已结束'); }
+    if (err.status === 404) {
+      clearInterval(pollTimer);
+      showError('对局已结束，正在跳转…');
+      setTimeout(function() { location.href = './answer-reveal?gameId=' + encodeURIComponent(expectedGameId); }, 1000);
+    } else if (err.status === 401) {
+      clearInterval(pollTimer);
+      showError('身份已过期，请回到大厅重新输入昵称');
+    } else if (err.status === 403) {
+      clearInterval(pollTimer);
+      showError('你不在这场对局中');
+    } else {
+      setLoadingStatus('连接异常，正在重试…');
+    }
   }
 }
 
@@ -184,7 +215,7 @@ function renderPlayers() {
     var bg = isTurn ? '#8B7DA820' : 'transparent';
     var border = isTurn ? '2px solid #8B7DA8' : '1px solid #E0D8D0';
     html += '<div class="flex-1 card text-center text-sm" style="background:'+bg+';border:'+border+'">'+
-      '<div class="font-medium">' + (isMe?'⭐':'') + p.nickname + (p.isBot?' 🤖':'') + '</div>'+
+      '<div class="font-medium">' + (isMe?'⭐':'') + e(p.nickname) + (p.isBot?' 🤖':'') + '</div>'+
       '<div class="text-xs text-gray-400">提问 ' + (p.questionsAsked||0) + ' 次</div>'+
       '</div>';
   }
@@ -234,8 +265,8 @@ function renderChat(c) {
 
   html += '</div></div>';
 
-  document.getElementById('chatBox').innerHTML += html;
-  lucide.createIcons();
+  document.getElementById('chatBox').insertAdjacentHTML('beforeend', html);
+  Helpers.refreshIcons();
   document.getElementById('chatBox').scrollTop = document.getElementById('chatBox').scrollHeight;
   document.getElementById('chatHint').textContent = (c.nickname||'') + ' 提问';
 }
@@ -251,9 +282,7 @@ async function submitQuestion() {
   document.getElementById('sendBtn').disabled = true;
 
   try {
-    var result = await Api.request('POST', '/game/' + expectedGameId + '/question', { question: q }, { user: true });
-    chatCount = 0;
-    document.getElementById('chatBox').innerHTML = '';
+    await Api.request('POST', '/game/' + expectedGameId + '/question', { question: q }, { user: true });
     game.sending = false;
     await pollGameState();
   } catch (err) {

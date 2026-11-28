@@ -2,7 +2,6 @@
 <html lang="zh" class="light">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-Frame-Options" content="DENY">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI 配置 — 海龟汤管理后台</title>
@@ -61,8 +60,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js" crossorigin="anonymous"></script>
     <!-- TODO: compute and add integrity="sha384-..." for this resource -->
     <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
-    <script src="/js/api.js"></script>
-    <script src="/js/helpers.js"></script>
+    <script src="js/api.js?v=3"></script>
+    <script src="js/helpers.js?v=3"></script>
     <style type="text/tailwindcss">
   @theme inline {
     --color-background: var(--ts-background);
@@ -106,6 +105,11 @@
       .ts-grid-card:hover { box-shadow: 0 8px 32px rgba(139,125,168,0.08), 0 2px 8px rgba(61,56,53,0.06); }
       .no-scrollbar::-webkit-scrollbar { display: none; }
       .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    
+      /* .hidden 兜底：该站大量用 Tailwind 的 .hidden 控制浮层显隐，
+         Tailwind CDN 加载失败（企业网络/拦截器/证书问题）时浮层会永久显示且无法关闭。
+         Tailwind 正常时其选择器被 :where() 包裹、优先级更低，不会影响 .flex/.block 的覆盖关系。 */
+      .hidden { display: none !important; }
     </style>
 </head>
 <body class="min-h-screen font-sans antialiased">
@@ -254,11 +258,11 @@
     </main>
 
     <script>
-      lucide.createIcons();
+      Helpers.refreshIcons();
 
       // 鉴权：未登录跳转
       if (!window.Api || !Api.getAdminToken()) {
-        location.href = '/admin-login';
+        location.href = './admin-login';
       }
 
       // 生产环境静默 console 输出，避免泄露
@@ -292,8 +296,10 @@
         if (avatarEl && info.name) avatarEl.textContent = info.name.charAt(0).toUpperCase();
       })();
       document.getElementById('btn-logout').addEventListener('click', function(){
-        Api.clearAdmin();
-        location.href = '/admin-login';
+        Api.adminLogout().catch(function(){}).finally(function(){
+          Api.clearAdmin();
+          location.href = './admin-login';
+        });
       });
 
       // ===== State =====

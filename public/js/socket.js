@@ -1,6 +1,11 @@
 // Socket.IO 客户端单例
 (function () {
-  const SOCKET_BASE = window.SOCKET_BASE || '';
+  function detectSocketBase() {
+    if (typeof window.SOCKET_BASE === 'string') return window.SOCKET_BASE;
+    var p = window.location.pathname;
+    return (p === '/soup' || p.indexOf('/soup/') === 0) ? '/soup' : '';
+  }
+  const SOCKET_BASE = detectSocketBase();
   // 运行时防护：HTTPS 页面下若解析到的 base 仍为 http:，输出告警以避免混合内容
   function warnIfMixedContent(base) {
     if (window.location.protocol === 'https:' && /^http:\/\//.test(base)) {

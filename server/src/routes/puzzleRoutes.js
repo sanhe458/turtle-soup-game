@@ -10,12 +10,19 @@ router.get('/puzzles/:id', async (req, res) => {
     WHERE id = ? AND status = 'online'
   `, [req.params.id]);
   if (!row) return res.status(404).json({ error: '题目不存在或已下架' });
+  let tags = [];
+  try {
+    const parsed = row.tags ? JSON.parse(row.tags) : [];
+    tags = Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    tags = [];
+  }
   res.json({
     id: row.id,
     title: row.title,
     scenario: row.scenario,
     difficulty: row.difficulty,
-    tags: row.tags ? JSON.parse(row.tags) : [],
+    tags,
     playCount: row.play_count,
     rating: row.rating,
   });

@@ -14,6 +14,16 @@ const socketEventTimestamps = new Map();
 const RATE_LIMIT_WINDOW_MS = 5000;
 const RATE_LIMIT_MAX_EVENTS = 10;
 
+// 反向代理（Nginx）后所有连接的对端地址都是 127.0.0.1，
+// 必须优先取 X-Forwarded-For，否则「每 IP 10 连接」会变成全站共享 10 连接。
+function getClientIp(socket) {
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return socket.handshake.address || socket.conn.remoteAddress || 'unknown';
+}
+
 function isRateLimited(socket) {
   const now = Date.now();
   const timestamps = socketEventTimestamps.get(socket.id) || [];
@@ -32,12 +42,15 @@ function setupMatchSockets(io) {
   // 注入匹配服务钩子
   matchService.setHooks({
     onMatchSuccess: async (players, isHybrid) => {
-      console.log("[onMatchSuccess] players=" + players.length + " isHybrid=" + isHybrid);
       const puzzle = await gameService.pickRandomPuzzle();
       if (!puzzle) {
         console.error('[matchSocket] 无可用题目');
         players.forEach((p) => {
-          if (p.socketId) io.to(p.socketId).emit('error', { message: '暂无可用题目' });
+          if (p.socketId) {
+            io.to(p.socketId).emit('error', { message: '暂无可用题目' });
+            // 重新入队，避免玩家被静默踢出匹配
+            if (p.socket) matchService.enqueue(p.socketId, p.userId, p.nickname, p.socket);
+          }
         });
         return;
       }
@@ -46,7 +59,10 @@ function setupMatchSockets(io) {
       if (!gameId) {
         console.error('[matchSocket] 对局创建失败（容量已满）');
         players.forEach((p) => {
-          if (p.socketId) io.to(p.socketId).emit('error', { message: '服务器繁忙，请稍后再试' });
+          if (p.socketId) {
+            io.to(p.socketId).emit('error', { message: '服务器繁忙，请稍后再试' });
+            if (p.socket) matchService.enqueue(p.socketId, p.userId, p.nickname, p.socket);
+          }
         });
         return;
       }
@@ -87,7 +103,7 @@ function setupMatchSockets(io) {
 
   io.on('connection', (socket) => {
     // 每 IP 并发连接数限制
-    const ip = socket.handshake.address;
+    const ip = getClientIp(socket);
     const ipCount = (ipConnectionCounts.get(ip) || 0) + 1;
     if (ipCount > MAX_CONNECTIONS_PER_IP) {
       socket.disconnect(true);
@@ -117,7 +133,6 @@ function setupMatchSockets(io) {
         return;
       }
       matchService.enqueue(socket.id, user.userId, user.nickname, socket);
-      console.log("[match:join] enqueued user=" + user.nickname + " socket=" + socket.id + " queueLen=" + matchService.getQueueLength());
     });
 
     socket.on('match:cancel', () => {
@@ -142,7 +157,6 @@ function setupMatchSockets(io) {
         return;
       }
       matchService.acceptBots(socket.id);
-      console.log("[match:accept_bots] socket=" + socket.id + " queueLen=" + matchService.getQueueLength());
     });
 
     socket.on('match:decline_bots', () => {

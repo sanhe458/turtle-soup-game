@@ -4,7 +4,11 @@
     // 格式化为 "x分钟前" / "x小时前" / "x天前"
     formatTimeAgo(dateStr) {
       if (!dateStr) return '';
-      const d = new Date(dateStr.replace(' ', 'T'));
+      // 后端 DATETIME 统一按 UTC 存储且不带时区标记，这里补 Z 按 UTC 解析，
+      // 否则浏览器会当成本地时间，导致差一个时区（如 UTC+8 下永远显示「刚刚」）
+      let s = String(dateStr).replace(' ', 'T');
+      if (!/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s)) s += 'Z';
+      const d = new Date(s);
       if (isNaN(d.getTime())) return '';
       const diff = Date.now() - d.getTime();
       if (diff < 0) return '刚刚';
@@ -64,6 +68,9 @@
         yes: { label: '是', color: 'text-emerald-600', bg: 'bg-emerald-50', icon: 'check-circle' },
         no: { label: '不是', color: 'text-rose-600', bg: 'bg-rose-50', icon: 'x-circle' },
         irrelevant: { label: '无关', color: 'text-amber-600', bg: 'bg-amber-50', icon: 'minus-circle' },
+        perhaps_yes: { label: '或许是', color: 'text-amber-600', bg: 'bg-amber-50', icon: 'help-circle' },
+        perhaps_no: { label: '或许不是', color: 'text-amber-600', bg: 'bg-amber-50', icon: 'help-circle' },
+        ambivalent: { label: '是也不是', color: 'text-rose-600', bg: 'bg-rose-50', icon: 'help-circle' },
       }[j] || { label: '未知', color: 'text-stone-600', bg: 'bg-stone-50', icon: 'circle' };
     },
 

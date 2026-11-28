@@ -82,37 +82,26 @@ router.get('/user/profile', userAuth, async (req, res) => {
 
 // GET /api/user/recent-games - 最近对局
 router.get('/user/recent-games', userAuth, async (req, res) => {
+  // 一场对局只返回一行；对手昵称用相关子查询聚合，避免 LEFT JOIN 造成行数膨胀
+  // （旧实现先 LIMIT 10 行再按 gameId 去重，多个玩家会让实际对局数少于 10，且对手列表可能被截断）
   const games = await db.query(`
-    SELECT g.id, g.ended_at, g.puzzle_id, gp.is_winner, gp2.nickname
+    SELECT g.id, g.ended_at, g.puzzle_id, gp.is_winner,
+      (SELECT GROUP_CONCAT(gp2.nickname ORDER BY gp2.seat SEPARATOR ',')
+       FROM game_players gp2
+       WHERE gp2.game_id = g.id AND gp2.user_id != ?) AS opponents
     FROM games g
     JOIN game_players gp ON gp.game_id = g.id AND gp.user_id = ?
-    LEFT JOIN game_players gp2 ON gp2.game_id = g.id AND gp2.user_id != ?
     WHERE g.status = 'revealed'
     ORDER BY g.ended_at DESC
     LIMIT 10
   `, [req.user.userId, req.user.userId]);
 
-  // 聚合对手
-  const result = games.map((g) => {
-    const opponents = games
-      .filter((x) => x.id === g.id && x.nickname !== req.user.nickname)
-      .map((x) => x.nickname);
-    return {
-      gameId: g.id,
-      opponents: opponents.slice(0, 2),
-      result: g.is_winner ? '胜利' : '失败',
-      timeAgo: g.ended_at,
-    };
-  });
-  // 去重（一个 game 可能有多行因 LEFT JOIN）
-  const seen = new Set();
-  const deduped = [];
-  for (const item of result) {
-    if (seen.has(item.gameId)) continue;
-    seen.add(item.gameId);
-    deduped.push(item);
-  }
-  res.json(deduped);
+  res.json(games.map((g) => ({
+    gameId: g.id,
+    opponents: (g.opponents || '').split(',').filter(Boolean).slice(0, 2),
+    result: g.is_winner ? '胜利' : '失败',
+    timeAgo: g.ended_at,
+  })));
 });
 
 // GET /api/game/:id/reveal - 揭晓数据（仅参与者可读，防止 IDOR）

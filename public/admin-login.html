@@ -2,14 +2,12 @@
 <html lang="zh" class="light">
 <head>
     <meta charset="UTF-8">
-    <meta http-equiv="X-Frame-Options" content="DENY">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>管理员登录 — 海龟汤</title>
     <style id="theme-vars">
 /* ==========================================
    Turtle Soup Puzzle Game — Brand Design Tokens
-   Glassmorphism · Warm Minimal · Calm
    ========================================== */
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap');
@@ -73,8 +71,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js" crossorigin="anonymous"></script>
     <!-- TODO: compute and add integrity="sha384-..." for this resource -->
     <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
-    <script src="/js/api.js"></script>
-    <script src="/js/helpers.js"></script>
+    <script src="js/api.js?v=3"></script>
+    <script src="js/helpers.js?v=3"></script>
     <style type="text/tailwindcss">
   @theme inline {
     --color-background: var(--ts-background);
@@ -330,15 +328,20 @@
         -webkit-box-shadow: 0 0 0px 1000px rgba(255,255,255,0.5) inset;
         transition: background-color 5000s ease-in-out 0s;
       }
+    
+      /* .hidden 兜底：该站大量用 Tailwind 的 .hidden 控制浮层显隐，
+         Tailwind CDN 加载失败（企业网络/拦截器/证书问题）时浮层会永久显示且无法关闭。
+         Tailwind 正常时其选择器被 :where() 包裹、优先级更低，不会影响 .flex/.block 的覆盖关系。 */
+      .hidden { display: none !important; }
     </style>
 
     <script>
-      lucide.createIcons();
+      Helpers.refreshIcons();
 
       (function() {
         // 已登录则直接跳转
         if (window.Api && Api.getAdminToken()) {
-          location.href = '/admin-dashboard';
+          location.href = './admin-dashboard';
           return;
         }
 
@@ -380,7 +383,7 @@
             togglePassword.innerHTML = isPwd
               ? '<i data-lucide="eye" class="w-4 h-4"></i>'
               : '<i data-lucide="eye-off" class="w-4 h-4"></i>';
-            lucide.createIcons();
+            Helpers.refreshIcons();
           });
         }
 
@@ -402,10 +405,10 @@
             setLoading(true);
             try {
               const data = await Api.adminLogin(account, password);
-              Api.setAdminToken(data.token, data.admin, !!inputRemember.checked);
+              Api.setAdminToken(data.token, data.admin, !!(inputRemember && inputRemember.checked));
               Helpers.toast('登录成功', 'success');
               setTimeout(function() {
-                location.href = '/admin-dashboard';
+                location.href = './admin-dashboard';
               }, 300);
             } catch (err) {
               console.error('[admin login] 失败:', err);

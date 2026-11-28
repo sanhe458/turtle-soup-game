@@ -7,7 +7,10 @@ const JUDGMENT_LABELS = {
   irrelevant: '无关',
   perhaps_yes: '或许是',
   perhaps_no: '或许不是',
+  ambivalent: '是也不是',
 };
+
+const VALID_JUDGMENTS = Object.keys(JUDGMENT_LABELS);
 
 // 熔断器：按用户记录连续 close_to_truth=true 次数，防止作弊刷「接近真相」
 const userCloseStreak = new Map();
@@ -58,6 +61,8 @@ function applyCloseCircuitBreaker(userId, result) {
     userCloseStreak.set(userId, newStreak);
     if (newStreak >= CLOSE_STREAK_THRESHOLD) {
       console.warn(`[llmService] 用户 ${userId} 连续 close_to_truth 触发熔断降级`);
+      // 触发后清零，避免该用户此后永久无法再被判定为「接近真相」
+      userCloseStreak.set(userId, 0);
       return { ...result, closeToTruth: false };
     }
   } else {
@@ -84,7 +89,7 @@ async function judgeQuestion(scenario, truth, history, question, userId, judgeNo
       { temperature: 0.3, jsonMode: true }
     );
     const parsed = extractJson(content);
-    if (parsed && ['yes', 'no', 'irrelevant', 'perhaps_yes', 'perhaps_no'].includes(parsed.judgment)) {
+    if (parsed && VALID_JUDGMENTS.includes(parsed.judgment)) {
       const result = {
         judgment: parsed.judgment,
         judgmentLabel: JUDGMENT_LABELS[parsed.judgment],
@@ -140,23 +145,29 @@ async function generateBotQuestion(scenario, history) {
  */
 async function assessProgress(scenario, truth, history, judgeNote) {
   const { systemPrompt, userMessage } = buildAssessPrompt(scenario, truth, history, judgeNote);
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    { role: 'user', content: userMessage },
+  ];
+  let content = null;
   try {
-    const content = await aiRouter.callRole(
-      'assessor',
-      [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userMessage },
-      ],
-      { temperature: 0.3, jsonMode: true }
-    );
-    const parsed = extractJson(content);
-    if (parsed && ['nowhere_near', 'getting_closer', 'spotted_the_truth'].includes(parsed.assessment)) {
-      return { assessment: parsed.assessment };
-    }
-    console.warn('[llmService] 无法解析评估结果，已降级');
+    content = await aiRouter.callRole('assessor', messages, { temperature: 0.3, jsonMode: true });
   } catch (err) {
-    console.warn('[llmService] LLM 评估调用失败，已降级');
+    // 兼容旧数据库：早期版本只内置 judge / bot_question 两个角色，
+    // 缺少 assessor 角色时退回 judge 角色，避免「评估进度」功能整体不可用。
+    console.warn('[llmService] assessor 角色不可用，尝试使用 judge 角色降级:', err.message);
+    try {
+      content = await aiRouter.callRole('judge', messages, { temperature: 0.3, jsonMode: true });
+    } catch (err2) {
+      console.warn('[llmService] LLM 评估调用失败，已降级:', err2.message);
+      return { assessment: 'getting_closer' };
+    }
   }
+  const parsed = extractJson(content);
+  if (parsed && ['nowhere_near', 'getting_closer', 'spotted_the_truth'].includes(parsed.assessment)) {
+    return { assessment: parsed.assessment };
+  }
+  console.warn('[llmService] 无法解析评估结果，已降级');
   return { assessment: 'getting_closer' };
 }
 

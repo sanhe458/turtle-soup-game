@@ -43,9 +43,15 @@ async function adminAuth(req, res, next) {
 }
 
 // RBAC：要求指定角色
+// 兼容历史数据：早期 seed 把超级管理员角色写成中文「超级管理员」
+const ROLE_ALIASES = {
+  superadmin: ['superadmin', '超级管理员'],
+};
+
 function requireRole(role) {
+  const allowed = ROLE_ALIASES[role] || [role];
   return (req, res, next) => {
-    if (!req.admin || req.admin.role !== role) {
+    if (!req.admin || !allowed.includes(req.admin.role)) {
       return res.status(403).json({ error: '权限不足' });
     }
     next();

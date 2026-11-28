@@ -1,6 +1,14 @@
 // 前端 API 封装
 (function () {
-  const API_BASE = window.API_BASE || '/api';
+  // 允许页面通过 window.API_BASE 覆盖；未显式配置时按部署路径自动推断：
+  // 生产环境挂在 /soup 下（Nginx 反代），本地开发直接由 Node 托管在根路径。
+  function detectBase() {
+    if (window.API_BASE) return window.API_BASE;
+    var p = window.location.pathname;
+    if (p === '/soup' || p.indexOf('/soup/') === 0) return '/soup/api';
+    return '/api';
+  }
+  const API_BASE = detectBase();
   // 运行时防护：HTTPS 页面下若解析到的 base 仍为 http:，输出告警以避免混合内容
   function warnIfMixedContent(base) {
     if (window.location.protocol === 'https:' && /^http:\/\//.test(base)) {
@@ -120,6 +128,9 @@
     adminLogin(account, password) {
       return Api.request('POST', '/admin/login', { account, password }, { user: false });
     },
+    adminLogout() {
+      return Api.request('POST', '/admin/logout', null, { admin: true });
+    },
     adminDashboard(range) {
       const qs = range ? '?range=' + range : '';
       return Api.request('GET', '/admin/dashboard' + qs, null, { admin: true });
@@ -136,6 +147,9 @@
     },
     adminUpdatePuzzleStatus(id, status) {
       return Api.request('PATCH', '/admin/puzzles/' + encodeURIComponent(id) + '/status', { status }, { admin: true });
+    },
+    adminDeletePuzzle(id) {
+      return Api.request('DELETE', '/admin/puzzles/' + encodeURIComponent(id), null, { admin: true });
     },
 
     // ===== 管理端 AI 配置 =====

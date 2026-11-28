@@ -3,14 +3,12 @@
 <head>
     <base href="./">
     <meta charset="UTF-8">
-    <meta http-equiv="X-Frame-Options" content="DENY">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>海龟汤 — 匹配大厅</title>
     <style id="theme-vars">
 /* ==========================================
    Turtle Soup Puzzle Game — Brand Design Tokens
-   Glassmorphism · Warm Minimal · Calm
    ========================================== */
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap');
@@ -270,6 +268,23 @@
         transform: scale(1.01);
       }
 
+      /* ==========================================================
+         关键工具类兜底：.hidden 是控制浮层显隐的核心（匹配遮罩、
+         AI 补位弹窗、重回对局横幅）。它此前完全依赖 Tailwind CDN，
+         CDN 被企业网络/广告拦截/证书问题挡住时，遮罩取消后不会消失，
+         整站浮层一直盖在页面上，功能直接不可用。
+         Tailwind 正常加载时其选择器带 :where() 包裹，优先级更低，
+         这里的规则不会覆盖 .flex 等显示类，二者可安全共存。
+         ========================================================== */
+      .hidden { display: none !important; }
+      .block { display: block; }
+      .flex { display: flex; }
+      .inline-flex { display: inline-flex; }
+      .items-center { align-items: center; }
+      .justify-center { justify-content: center; }
+      /* 响应式显示类兜底：.hidden + md:block 在 Tailwind 缺失时会永久隐藏 */
+      @media (min-width: 768px) { .md\:block { display: block !important; } }
+
     </style>
 </head>
 <body class="min-h-screen font-sans antialiased">
@@ -348,6 +363,23 @@
                          transition-all duration-300 ease-out hover:scale-105 active:scale-95 shrink-0"
                   style="background: linear-gradient(135deg, var(--ts-purple), #A090BF);">
             确认
+          </button>
+        </div>
+      </section>
+
+      <!-- ===== RESUME BANNER ===== -->
+      <section id="resumeBanner" class="hidden fade-in mt-3">
+        <div class="glass-card p-4 flex items-center gap-3">
+          <div class="w-9 h-9 rounded-full shrink-0 flex items-center justify-center" style="background: linear-gradient(135deg, var(--ts-green), var(--ts-purple-soft));">
+            <i data-lucide="rotate-ccw" class="w-4 h-4 text-white"></i>
+          </div>
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-medium" style="color: var(--ts-charcoal);">你有一场进行中的对局</p>
+            <p class="text-xs" style="color: var(--ts-muted);">离开页面后对局仍在继续，可以立即回到座位</p>
+          </div>
+          <button id="resumeBtn" class="px-4 py-1.5 rounded-xl text-xs font-medium text-white tracking-tight shrink-0 transition-all duration-300 hover:scale-105"
+                  style="background: linear-gradient(135deg, var(--ts-green), #8B7DA8);">
+            重回对局
           </button>
         </div>
       </section>
@@ -452,12 +484,12 @@
 </main>
 
 <!-- TODO: compute and add integrity="sha384-..." for this resource -->
-<script>window.API_BASE = "/soup/api"; window.SOCKET_BASE = "/soup";</script>
+<script>/* API/Socket base 由 js/api.js 自动推断（/soup 部署或根路径开发环境） */</script>
     <script src="js/api.js?v=3"></script>
 <script src="js/helpers.js?v=3"></script>
 <script>
   // Initialize Lucide icons
-  lucide.createIcons();
+  Helpers.refreshIcons();
 
   // Mobile sidebar toggle
   (function() {
@@ -492,6 +524,8 @@
   let isMatching = false;
   let matchingTimer = null;
   let progressValue = 10;
+  let resumeGameId = null;
+  let resumeSeat = 0;
 
   // 回填已存昵称
   const savedInfo = Api.getUserInfo();
@@ -501,16 +535,30 @@
 
   // 加载个人统计
   async function loadProfile() {
-    if (!Api.getUserToken()) return;
+    // 未登录时把三项统计显式置为占位符，避免残留上一个身份的数值
+    if (!Api.getUserToken()) {
+      document.getElementById('statToday').textContent = '—';
+      document.getElementById('statWinrate').textContent = '—';
+      document.getElementById('statStreak').textContent = '—';
+      setConnectionStatus('尚未设置昵称，确认昵称后即可开始匹配');
+      return;
+    }
     try {
       const profile = await Api.getProfile();
       document.getElementById('statToday').textContent = profile.todayGames || 0;
       document.getElementById('statWinrate').textContent = profile.totalGames > 0
         ? Math.round(profile.winRate * 100) + '%' : '—';
       document.getElementById('statStreak').textContent = profile.streak || 0;
+      setConnectionStatus('');
     } catch (err) {
       console.warn('加载统计失败:', err.message);
+      if (err.status === 401) setConnectionStatus('身份已过期，请重新确认昵称');
     }
+  }
+
+  function setConnectionStatus(msg) {
+    const el = document.getElementById('connection-status');
+    if (el) el.textContent = msg || '';
   }
 
 
@@ -522,13 +570,23 @@
       nicknameInput.focus();
       return;
     }
+    // 已有身份且昵称未变时不要重新注册：
+    // 注册接口每次都会新建用户，重复点击会把历史战绩「清零」（换成了一个新账号）
+    const existing = Api.getUserInfo();
+    if (Api.getUserToken() && existing && existing.nickname === nickname) {
+      Helpers.toast('昵称已保存', 'success');
+      loadProfile();
+      return;
+    }
     nicknameBtn.disabled = true;
     nicknameBtn.textContent = '保存中…';
     try {
       const res = await Api.register(nickname);
       Api.setUserToken(res.token, { userId: res.userId, nickname: res.nickname });
-      Helpers.toast('昵称已保存', 'success');
+      Helpers.toast(existing ? '已切换为新身份' : '昵称已保存', 'success');
       loadProfile();
+      // 换身份后可能已经有进行中的对局，需要重新检测「重回对局」入口
+      checkResume();
     } catch (err) {
       Helpers.toast('保存失败：' + err.message, 'error');
     } finally {
@@ -604,6 +662,7 @@
 
   function cleanupMatch() {
     isMatching = false;
+    progressValue = 10;
     if (matchingTimer) { clearInterval(matchingTimer); matchingTimer = null; }
     if (pollInterval) { clearInterval(pollInterval); pollInterval = null; }
     matchingOverlay.classList.add('hidden');
@@ -619,6 +678,25 @@
     try { await Api.request('POST', '/match/cancel', null, { user: true }); } catch (_) {}
     cleanupMatch();
   }
+
+  // 检测可重回的进行中对局
+  async function checkResume() {
+    if (!Api.getUserToken()) return;
+    try {
+      const data = await Api.request('GET', '/match/resume', null, { user: true });
+      if (data && data.hasActiveGame && data.gameId) {
+        resumeGameId = data.gameId;
+        resumeSeat = data.yourSeat || 0;
+        document.getElementById('resumeBanner').classList.remove('hidden');
+        Helpers.refreshIcons();
+      }
+    } catch (_) { /* 无进行中对局或网络异常，忽略 */ }
+  }
+
+  document.getElementById('resumeBtn').addEventListener('click', function() {
+    if (!resumeGameId) return;
+    location.href = './game-play?gameId=' + encodeURIComponent(resumeGameId) + '&seat=' + resumeSeat;
+  });
 
   // 事件绑定
   nicknameBtn.addEventListener('click', confirmNickname);
@@ -652,6 +730,7 @@
   });
   // 初始加载
   loadProfile();
+  checkResume();
 </script>
 </body>
 </html>

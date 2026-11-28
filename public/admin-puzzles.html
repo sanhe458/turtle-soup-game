@@ -3,14 +3,12 @@
 <head>
     <base href="./">
     <meta charset="UTF-8">
-    <meta http-equiv="X-Frame-Options" content="DENY">
     <meta name="referrer" content="no-referrer">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>题库管理 — 海龟汤管理后台</title>
     <style id="theme-vars">
 /* ==========================================
    Turtle Soup Puzzle Game — Brand Design Tokens
-   Glassmorphism · Warm Minimal · Calm
    ========================================== */
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap');
@@ -74,7 +72,7 @@
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.1/dist/index.global.js" crossorigin="anonymous"></script>
     <!-- TODO: compute and add integrity="sha384-..." for this resource -->
     <script src="https://unpkg.com/lucide@1.8.0/dist/umd/lucide.min.js" crossorigin="anonymous"></script>
-    <script>window.API_BASE = "/soup/api"; window.SOCKET_BASE = "/soup";</script>
+    <script>/* API/Socket base 由 js/api.js 自动推断（/soup 部署或根路径开发环境） */</script>
     <script src="js/api.js?v=3"></script>
     <script src="js/helpers.js?v=3"></script>
     <style type="text/tailwindcss">
@@ -536,7 +534,7 @@
             box-shadow: -16px 0 48px rgba(61, 56, 53, 0.18);
         }
 
-        /* Glassmorphism layering */
+        /* 大圆角浮层模糊底（Tailwind backdrop-blur-xl 的兜底实现） */
         .backdrop-blur-xl {
             -webkit-backdrop-filter: blur(20px);
             backdrop-filter: blur(20px);
@@ -585,10 +583,15 @@
         .ts-tag-chip i {
             cursor: pointer;
         }
+    
+      /* .hidden 兜底：该站大量用 Tailwind 的 .hidden 控制浮层显隐，
+         Tailwind CDN 加载失败（企业网络/拦截器/证书问题）时浮层会永久显示且无法关闭。
+         Tailwind 正常时其选择器被 :where() 包裹、优先级更低，不会影响 .flex/.block 的覆盖关系。 */
+      .hidden { display: none !important; }
     </style>
 
     <script>
-      lucide.createIcons();
+      Helpers.refreshIcons();
 
       // 鉴权：未登录跳转
       if (!window.Api || !Api.getAdminToken()) {
@@ -637,8 +640,11 @@
       const btnLogout = document.getElementById('btn-logout');
       if (btnLogout) {
         btnLogout.addEventListener('click', function() {
-          Api.clearAdmin();
-          location.href = './admin-login';
+          // 先吊销服务端 token（失败也不阻塞退出）
+          Api.adminLogout().catch(function() {}).finally(function() {
+            Api.clearAdmin();
+            location.href = './admin-login';
+          });
         });
       }
 
@@ -681,14 +687,12 @@
         return '#' + String(id).slice(-6);
       }
 
-      function renderStats(items, total) {
-        const online = items.filter(function(p) { return p.status === 'online'; }).length;
-        const pending = items.filter(function(p) { return p.status === 'pending'; }).length;
-        const offline = items.filter(function(p) { return p.status === 'offline'; }).length;
-        document.getElementById('stat-total').textContent = fmtNum(total);
-        document.getElementById('stat-online').textContent = fmtNum(online);
-        document.getElementById('stat-pending').textContent = fmtNum(pending);
-        document.getElementById('stat-offline').textContent = fmtNum(offline);
+      // 统计卡片展示的是全库状态分布（服务端返回），不是当前分页/筛选结果
+      function renderStats(stats) {
+        document.getElementById('stat-total').textContent = fmtNum(stats.total);
+        document.getElementById('stat-online').textContent = fmtNum(stats.online);
+        document.getElementById('stat-pending').textContent = fmtNum(stats.pending);
+        document.getElementById('stat-offline').textContent = fmtNum(stats.offline);
       }
 
       function renderTable(items) {
@@ -719,6 +723,8 @@
           }
           const editBtn = '<button data-action="edit" data-id="' + Helpers.escape(p.id) + '" class="act-btn w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#8B7DA8]/10 text-[#8B7DA8] transition-all duration-200 hover:scale-110" title="编辑">' +
             '<i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>';
+          const delBtn = '<button data-action="delete" data-id="' + Helpers.escape(p.id) + '" class="act-btn w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#D4908A]/10 text-[#D4908A] transition-all duration-200 hover:scale-110" title="删除">' +
+            '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>';
 
           return '<tr class="hover:bg-[#8B7DA8]/5 transition-colors duration-200 ' + rowBg + ' ' + rowOpacity + '">' +
             '<td class="px-5 py-3.5 text-xs font-mono text-[#8B7DA8] font-semibold">' + Helpers.escape(shortId(p.id)) + '</td>' +
@@ -728,7 +734,7 @@
             '<td class="px-5 py-3.5 text-sm text-[#6B6560] font-medium">' + fmtNum(p.playCount) + '</td>' +
             '<td class="px-5 py-3.5 text-sm text-[#6B6560] font-medium">' + (p.rating != null ? p.rating + '%' : '—') + '</td>' +
             '<td class="px-5 py-3.5 text-xs text-[#A09890]">' + fmtDate(p.createdAt) + '</td>' +
-            '<td class="px-5 py-3.5 text-right"><div class="flex items-center justify-end gap-1.5">' + actionBtn + editBtn + '</div></td>' +
+            '<td class="px-5 py-3.5 text-right"><div class="flex items-center justify-end gap-1.5">' + actionBtn + editBtn + delBtn + '</div></td>' +
           '</tr>';
         }).join('');
         Helpers.refreshIcons();
@@ -777,8 +783,12 @@
           state.total = data.total || 0;
           renderTable(state.items);
           renderPagination();
-          // 统计：当前过滤结果（更直观，与列表一致）
-          renderStats(state.items, state.total);
+          renderStats({
+            total: data.statTotal || data.total || 0,
+            online: data.statOnline || 0,
+            pending: data.statPending || 0,
+            offline: data.statOffline || 0,
+          });
         } catch (err) {
           console.error('[puzzles] 加载失败:', err);
           Helpers.toast(err.message || '加载题库失败', 'error');
@@ -824,6 +834,8 @@
           await changeStatus(id, 'online');
         } else if (action === 'offline') {
           await changeStatus(id, 'offline');
+        } else if (action === 'delete') {
+          await deletePuzzle(id);
         }
       });
 
@@ -845,6 +857,23 @@
         } catch (err) {
           console.error('[puzzles] 状态更新失败:', err);
           Helpers.toast(err.message || '状态更新失败', 'error');
+        }
+      }
+
+      async function deletePuzzle(id) {
+        const puzzle = state.items.find(function(p) { return p.id === id; });
+        const name = puzzle ? puzzle.title : '该题目';
+        if (!window.confirm('确定要删除「' + name + '」吗？此操作会同时删除该题目的历史对局记录，且不可恢复。')) return;
+        try {
+          await Api.adminDeletePuzzle(id);
+          Helpers.toast('题目已删除', 'success');
+          // 删除当前页最后一条时回退一页，避免停留在空白页
+          if (state.items.length === 1 && state.page > 1) state.page -= 1;
+          loadPuzzles();
+        } catch (err) {
+          // 409：题目正在对局中，属于业务拒绝，直接提示后端文案
+          console.error('[puzzles] 删除失败:', err);
+          Helpers.toast(err.message || '删除失败', 'error');
         }
       }
 

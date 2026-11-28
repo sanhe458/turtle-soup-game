@@ -20,8 +20,6 @@
 - **进度评估**：主动请求 AI 评估推理进度
 - **重回对局**：意外退出后，首页自动检测进行中的对局，一键重回
 - **管理后台**：题库管理（增删改查/审核）、AI 供应商/模型/角色配置、数据看板
-- **深色模式**：跟随系统或手动切换
-- **液态玻璃效果**：可选的高性能玻璃拟态 UI（Cookie 开关）
 
 ## 技术架构
 
@@ -62,13 +60,11 @@ turtle-soup-game/
 │   ├── index.html                 # 匹配大厅（首页）
 │   ├── game-play.html             # 对局页
 │   ├── answer-reveal.html         # 汤底揭晓页
-│   ├── settings.html              # 设置页
 │   ├── admin-login.html           # 管理后台登录
 │   ├── admin-dashboard.html       # 管理后台看板
 │   ├── admin-puzzles.html         # 题库管理
 │   ├── admin-ai.html              # AI 配置
-│   ├── js/                        # api.js / helpers.js / theme.js / liquid-glass 渲染器
-│   ├── css/                       # theme.css
+│   ├── js/                        # api.js / helpers.js / socket.js
 │   └── assets/                    # 图片素材
 ├── server/                        # 后端
 │   ├── src/

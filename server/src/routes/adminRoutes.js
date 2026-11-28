@@ -6,6 +6,7 @@ const db = require('../db');
 const redis = require('../redis');
 const { signAdmin } = require('../utils/jwt');
 const { adminAuth } = require('../middleware/adminAuth');
+const gameService = require('../services/gameService');
 
 const router = express.Router();
 
@@ -17,6 +18,17 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: '登录尝试过于频繁，请稍后再试' },
 });
+
+// 标签 JSON 安全解析：脏数据不应导致管理接口 500
+function parseTags(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
 
 // 题目字段校验（仅校验已提供字段），返回错误描述或 null
 function validatePuzzleFields({ title, scenario, truth, tags, judgeNote }) {
@@ -55,6 +67,9 @@ router.post('/admin/login', loginLimiter, async (req, res) => {
   if (!account || !password) {
     return res.status(400).json({ error: '账号和密码不能为空' });
   }
+  if (typeof account !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ error: '账号和密码格式非法' });
+  }
   const admin = await db.getOne(`SELECT * FROM admins WHERE account = ?`, [account]);
   if (!admin) {
     // 等时处理：执行一次无意义的 bcrypt 比较以抹平时序差异
@@ -81,20 +96,25 @@ router.post('/admin/logout', adminAuth, async (req, res) => {
   await db.run('UPDATE admins SET token_version = token_version + 1 WHERE id = ?', [req.admin.id]);
   // 主动失效缓存，确保旧 token 立即不可用（不必等 TTL 兜底）
   await redis.del(`auth:a:${req.admin.id}`);
+  res.clearCookie('admin_token', { path: '/' });
+  res.clearCookie('admin_token', { path: '/soup' });
   res.json({ ok: true });
 });
 
 // GET /api/admin/dashboard - 总览 KPI
 router.get('/admin/dashboard', adminAuth, async (req, res) => {
-  const range = req.query.range || 'today'; // today / week / month
+  const range = ['today', 'week', 'month'].includes(req.query.range) ? req.query.range : 'today'; // today / week / month
+  const periodDays = range === 'week' ? 7 : range === 'month' ? 30 : 1;
 
   // KPI
   const totalUsers = (await db.getOne(`SELECT COUNT(*) as c FROM users`)).c;
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-  const todayGames = (await db.getOne(`
+  const periodStart = new Date(todayStart);
+  periodStart.setDate(periodStart.getDate() - (periodDays - 1));
+  const periodGames = (await db.getOne(`
     SELECT COUNT(*) as c FROM games WHERE ended_at >= ? AND status = 'revealed'
-  `, [todayStart])).c;
+  `, [periodStart])).c;
   const totalPuzzles = (await db.getOne(`SELECT COUNT(*) as c FROM puzzles`)).c;
   const activePuzzles = (await db.getOne(`SELECT COUNT(*) as c FROM puzzles WHERE status = 'online'`)).c;
 
@@ -181,7 +201,9 @@ router.get('/admin/dashboard', adminAuth, async (req, res) => {
   res.json({
     kpi: {
       totalUsers,
-      todayGames,
+      // 兼容旧字段名：todayGames 实际表示当前时间范围（今日/本周/本月）内的已完成对局数
+      todayGames: periodGames,
+      periodGames,
       activePuzzles,
       totalPuzzles,
       aiAccuracy: 0.972, // 静态占位
@@ -197,14 +219,17 @@ router.get('/admin/dashboard', adminAuth, async (req, res) => {
     hotPuzzles,
     pendingTasks,
     range,
+    rangeLabel: range === 'week' ? '本周' : range === 'month' ? '本月' : '今日',
   });
 });
 
 // GET /api/admin/puzzles - 题库列表
 router.get('/admin/puzzles', adminAuth, async (req, res) => {
   const { difficulty, status, search } = req.query;
-  const page = Math.max(1, parseInt(req.query.page || '1', 10));
-  const limit = Math.max(1, Math.min(100, parseInt(req.query.limit || '10', 10)));
+  const rawPage = parseInt(req.query.page || '1', 10);
+  const rawLimit = parseInt(req.query.limit || '10', 10);
+  const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+  const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(100, rawLimit) : 10;
   const offset = (page - 1) * limit;
 
   let where = ['1=1'];
@@ -241,7 +266,8 @@ router.get('/admin/puzzles', adminAuth, async (req, res) => {
       truth: r.truth,
       difficulty: r.difficulty,
       status: r.status,
-      tags: r.tags ? JSON.parse(r.tags) : [],
+      tags: parseTags(r.tags),
+      judgeNote: r.judge_note || '',
       playCount: r.play_count,
       rating: r.rating,
       createdAt: r.created_at,
@@ -252,6 +278,7 @@ router.get('/admin/puzzles', adminAuth, async (req, res) => {
     statOnline,
     statPending,
     statOffline,
+    statTotal: statOnline + statPending + statOffline,
   });
 });
 
@@ -276,7 +303,8 @@ router.post('/admin/puzzles', adminAuth, async (req, res) => {
   res.json({
     puzzle: {
       ...row,
-      tags: row.tags ? JSON.parse(row.tags) : [],
+      tags: parseTags(row.tags),
+      judgeNote: row.judge_note || '',
       playCount: row.play_count,
       createdAt: row.created_at,
     },
@@ -309,7 +337,8 @@ router.put('/admin/puzzles/:id', adminAuth, async (req, res) => {
   res.json({
     puzzle: {
       ...row,
-      tags: row.tags ? JSON.parse(row.tags) : [],
+      tags: parseTags(row.tags),
+      judgeNote: row.judge_note || '',
       playCount: row.play_count,
       createdAt: row.created_at,
     },
@@ -329,7 +358,8 @@ router.patch('/admin/puzzles/:id/status', adminAuth, async (req, res) => {
   res.json({
     puzzle: {
       ...row,
-      tags: row.tags ? JSON.parse(row.tags) : [],
+      tags: parseTags(row.tags),
+      judgeNote: row.judge_note || '',
       playCount: row.play_count,
       createdAt: row.created_at,
     },
@@ -340,11 +370,17 @@ router.patch('/admin/puzzles/:id/status', adminAuth, async (req, res) => {
 router.delete('/admin/puzzles/:id', adminAuth, async (req, res) => {
   const existing = await db.getOne(`SELECT * FROM puzzles WHERE id = ?`, [req.params.id]);
   if (!existing) return res.status(404).json({ error: '题目不存在' });
-  // 先删除引用该题目的对局和聊天记录，再删题目（外键约束）
-  await db.run(`DELETE FROM game_chat WHERE game_id IN (SELECT id FROM games WHERE puzzle_id = ?)`, [req.params.id]);
-  await db.run(`DELETE FROM game_players WHERE game_id IN (SELECT id FROM games WHERE puzzle_id = ?)`, [req.params.id]);
-  await db.run(`DELETE FROM games WHERE puzzle_id = ?`, [req.params.id]);
-  await db.run(`DELETE FROM puzzles WHERE id = ?`, [req.params.id]);
+  // 有正在进行的对局时拒绝删除：否则内存中的对局会在揭晓时写库失败而被卡住
+  if (gameService.hasActiveGameForPuzzle(req.params.id)) {
+    return res.status(409).json({ error: '该题目正在对局中，请等待对局结束后再删除' });
+  }
+  // 删除引用该题目的对局和聊天记录，再删题目（外键约束）；整个过程放在同一事务里
+  await db.withTransaction(async (conn) => {
+    await conn.execute(`DELETE FROM game_chat WHERE game_id IN (SELECT id FROM games WHERE puzzle_id = ?)`, [req.params.id]);
+    await conn.execute(`DELETE FROM game_players WHERE game_id IN (SELECT id FROM games WHERE puzzle_id = ?)`, [req.params.id]);
+    await conn.execute(`DELETE FROM games WHERE puzzle_id = ?`, [req.params.id]);
+    await conn.execute(`DELETE FROM puzzles WHERE id = ?`, [req.params.id]);
+  });
   res.json({ ok: true, message: '题目已删除' });
 });
 

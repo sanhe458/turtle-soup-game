@@ -20,6 +20,16 @@ const pool = mysql.createPool({
   dateStrings: false,
 });
 
+// 关键：mysql2 的 timezone 只影响「JS Date ↔ 字符串」的转换方向，
+// 不会改变数据库会话时区。若 DB 是 SYSTEM(+08:00)，NOW() 写入的是本地时间，
+// 而驱动按 UTC 解析，会造成 8 小时偏移（前端「x 分钟前」永远算成未来时间）。
+// 这里给每条新连接强制 UTC，保证写入、读取、查询参数三者同一基准。
+pool.on('connection', (conn) => {
+  conn.query("SET time_zone = '+00:00'", (err) => {
+    if (err) console.warn('[db] 设置连接时区失败:', err.message);
+  });
+});
+
 // 便捷封装：? 占位符行为与 better-sqlite3 一致
 async function query(sql, params = []) {
   const [rows] = await pool.query(sql, params);
@@ -193,19 +203,30 @@ async function initSchema() {
     await pool.query(stmt);
   }
 
-  // 幂等迁移：为已存在的数据库补充 token_version 列（新建库已包含于 CREATE TABLE）
-  for (const table of ['users', 'admins']) {
+  // 幂等迁移：为已存在的旧库补充后续版本新增的列（新建库已包含于 CREATE TABLE）
+  // 之前只补了 token_version，导致旧库升级后查询 puzzles.judge_note / rating 会直接 500
+  const ensureColumn = async (table, column, ddl) => {
     try {
-      await pool.execute(`ALTER TABLE ${table} ADD COLUMN token_version INT NOT NULL DEFAULT 0`);
+      await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+      console.log(`[db] 已为 ${table} 补充列 ${column}`);
     } catch (e) {
-      if (e.code !== 'ER_DUP_FIELDNAME') throw e;
+      if (e.code !== 'ER_DUP_FIELDNAME') {
+        console.warn(`[db] 迁移 ${table}.${column} 失败:`, e.message);
+      }
     }
-  }
+  };
+  await ensureColumn('users', 'token_version', 'INT NOT NULL DEFAULT 0');
+  await ensureColumn('admins', 'token_version', 'INT NOT NULL DEFAULT 0');
+  await ensureColumn('puzzles', 'judge_note', 'TEXT');
+  await ensureColumn('puzzles', 'rating', 'INT DEFAULT 90');
+  await ensureColumn('puzzles', 'play_count', 'INT DEFAULT 0');
+  await ensureColumn('puzzles', 'tags', 'TEXT');
 
   // 内置角色种子
   const seedRoles = [
     { key: 'judge', name: '游戏判定', desc: '海龟汤游戏内判定玩家提问：是 / 不是 / 无关 + 是否接近真相' },
     { key: 'bot_question', name: '补位 AI 提问', desc: 'AI 机器人玩家回合时生成提问' },
+    { key: 'assessor', name: '进度评估', desc: '「评估进度」功能使用：评估玩家当前推理进度，判断是否已触及真相' },
   ];
   const seedSql =
     `INSERT IGNORE INTO ai_roles (id, role_key, name, description, is_builtin, polling_strategy)
