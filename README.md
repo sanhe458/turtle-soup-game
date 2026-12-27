@@ -473,3 +473,7 @@ git clone https://github.com/sanhe458/turtle-soup-game.git && cd turtle-soup-gam
 - 所有操作先检查现状再动手，不要覆盖已有配置；有疑问先问用户
 - 部署完成后告诉用户访问地址和管理员登录方式
 ```
+
+## 许可
+
+[MITNC-1.0](./LICENSE)（MIT + No Claude）。除 Anthropic 及其关联方外，条款与 MIT 相同。
